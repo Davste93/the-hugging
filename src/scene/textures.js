@@ -198,34 +198,86 @@ function createFrostMaskTexture() {
   const data = img.data;
   const rand = makeSeededRandom(3197);
 
-  // Feathered icy frost along edges fading smoothly to clear center glass
+  // Delicate crystalline frost creeping inward from all 4 edges & corners,
+  // keeping the center pane clear enough (alpha ~0.03..0.10) to see the pines & snow crisply.
   for (let y = 0; y < size; y++) {
     const ny = (y / size) * 2 - 1;
     for (let x = 0; x < size; x++) {
       const nx = (x / size) * 2 - 1;
-      const edgeDist = Math.max(Math.abs(nx), Math.abs(ny));
-      const radial = Math.sqrt(nx * nx + ny * ny) * 0.78;
-      const combined = edgeDist * 0.65 + radial * 0.35;
+      const ax = Math.abs(nx);
+      const ay = Math.abs(ny);
+      const edgeDist = Math.max(ax, ay);
+      const cornerFactor = Math.max(0, ax + ay - 1.05);
 
-      const crystal =
-        Math.sin(nx * 14.0 + ny * 9.0) * 0.06 +
-        Math.cos(nx * 23.0 - ny * 19.0) * 0.04 +
-        (rand() - 0.5) * 0.08;
+      // Fern-like diagonal crystal interference
+      const fernA = Math.abs(Math.sin((nx + ny) * 24.0 + Math.sin(nx * 9.0) * 1.4));
+      const fernB = Math.abs(Math.sin((nx - ny) * 26.0 + Math.cos(ny * 10.0) * 1.3));
+      const lacy = (fernA * 0.55 + fernB * 0.45);
+      const micro = Math.sin(nx * 49.0 + ny * 37.0) * 0.06 + (rand() - 0.5) * 0.06;
 
-      const t = Math.max(0, Math.min(1, (combined + crystal - 0.48) / 0.52));
-      const alpha = Math.pow(t, 1.75);
+      // Perimeter rime & corner creep
+      const rimMask = Math.max(0, (edgeDist - 0.68) / 0.32);
+      const cornerMask = Math.max(0, cornerFactor / 0.95);
+      const creep = Math.min(1, rimMask * 0.88 + cornerMask * 0.72);
+
+      // Clear central haze (alpha ~0.03..0.09) + crisp lacy frost near edges/corners
+      const centerHaze = 0.035 + lacy * 0.045;
+      const edgeFrost = Math.pow(creep, 1.35) * (0.42 + 0.58 * lacy) + creep * micro;
+      const alpha = Math.max(0.025, Math.min(0.92, centerHaze + edgeFrost));
 
       const idx = (y * size + x) * 4;
-      data[idx] = 220;
-      data[idx + 1] = 236;
-      data[idx + 2] = 252;
-      data[idx + 3] = Math.round(alpha * 215);
+      data[idx] = 224;
+      data[idx + 1] = 240;
+      data[idx + 2] = 255;
+      data[idx + 3] = Math.round(alpha * 235);
     }
   }
 
   ctx.putImageData(img, 0, 0);
 
+  // Add subtle feathered crystalline fronds radiating inward from the 4 pane corners
+  ctx.save();
+  ctx.lineCap = 'round';
+  const corners = [
+    [0, 0, 1, 1],
+    [size, 0, -1, 1],
+    [0, size, 1, -1],
+    [size, size, -1, -1],
+  ];
+  for (const [cx, cy, sx, sy] of corners) {
+    for (let f = 0; f < 14; f++) {
+      const angle = (0.12 + (f / 13) * 1.33);
+      const len = (52 + rand() * 78) * (0.75 + 0.35 * Math.sin(f * 1.7));
+      const ex = cx + Math.cos(angle) * len * sx;
+      const ey = cy + Math.sin(angle) * len * sy;
+
+      ctx.strokeStyle = `rgba(235, 246, 255, ${(0.16 + rand() * 0.18).toFixed(3)})`;
+      ctx.lineWidth = 1.0 + rand() * 1.2;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(ex, ey);
+      ctx.stroke();
+
+      // Tiny side fern barbs
+      for (let b = 0.32; b < 0.92; b += 0.22) {
+        const bx = cx + (ex - cx) * b;
+        const by = cy + (ey - cy) * b;
+        const barbLen = 8 + rand() * 12;
+        for (const side of [-1, 1]) {
+          const ba = angle + side * 0.55;
+          ctx.beginPath();
+          ctx.moveTo(bx, by);
+          ctx.lineTo(bx + Math.cos(ba) * barbLen * sx, by + Math.sin(ba) * barbLen * sy);
+          ctx.stroke();
+        }
+      }
+    }
+  }
+  ctx.restore();
+
   const frostMask = new THREE.CanvasTexture(canvas);
+  frostMask.wrapS = THREE.RepeatWrapping;
+  frostMask.wrapT = THREE.RepeatWrapping;
   frostMask.needsUpdate = true;
   return frostMask;
 }

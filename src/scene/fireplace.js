@@ -102,6 +102,7 @@ function createParticleShaderMaterial(glowSprite, blending = THREE.AdditiveBlend
     transparent: true,
     depthWrite: false,
     blending,
+    fog: false,
   });
 }
 
@@ -292,30 +293,37 @@ function createTwilightBackdropMaterial() {
       }
 
       void main() {
-        vec3 lowSky = vec3(0.176, 0.298, 0.478);  // #2d4c7a
-        vec3 midSky = vec3(0.094, 0.176, 0.310);  // #182d4f
-        vec3 highSky = vec3(0.055, 0.106, 0.204); // #0e1b34
+        vec3 horizonGlow = vec3(0.486, 0.639, 0.831); // #7ca3d4 pale frosty horizon
+        vec3 lowSky = vec3(0.306, 0.455, 0.659);      // #4e74a8
+        vec3 midSky = vec3(0.118, 0.216, 0.392);      // #1e3764
+        vec3 highSky = vec3(0.067, 0.133, 0.251);     // #112240 deep indigo-blue
 
-        vec3 col = mix(lowSky, midSky, smoothstep(0.08, 0.55, vUv.y));
-        col = mix(col, highSky, smoothstep(0.52, 0.96, vUv.y));
+        vec3 col = mix(horizonGlow, lowSky, smoothstep(0.06, 0.24, vUv.y));
+        col = mix(col, midSky, smoothstep(0.22, 0.56, vUv.y));
+        col = mix(col, highSky, smoothstep(0.54, 0.94, vUv.y));
 
-        // Soft distant moonlight haze near upper-center
-        float moonHaze = exp(-length((vUv - vec2(0.55, 0.68)) * vec2(1.4, 1.8)) * 2.5);
-        col += vec3(0.12, 0.18, 0.28) * moonHaze;
+        // Soft glowing pale winter moon in the upper sky (aspect-corrected for 8.4 x 5.8 plane)
+        vec2 moonDelta = vec2((vUv.x - 0.56) * (8.4 / 5.8), vUv.y - 0.52);
+        float moonDist = length(moonDelta);
+        float moonHalo = exp(-moonDist * 4.5) * 0.48;
+        float moonDisc = 1.0 - smoothstep(0.036, 0.052, moonDist);
+        col += vec3(0.42, 0.58, 0.82) * moonHalo;
+        col = mix(col, vec3(0.88, 0.94, 1.0), moonDisc * 0.92);
 
-        // Faint quiet winter stars
-        vec2 starGrid = floor(vUv * 38.0);
-        vec2 starLocal = fract(vUv * 38.0) - 0.5;
+        // Subtle twinkling winter stars in the upper sky
+        vec2 starGrid = floor(vUv * vec2(52.0, 36.0));
+        vec2 starLocal = fract(vUv * vec2(52.0, 36.0)) - 0.5;
         float rnd = hash21(starGrid);
-        if (rnd > 0.965 && vUv.y > 0.35) {
-          float twinkle = 0.55 + 0.45 * sin(uTime * (1.2 + rnd * 2.0) + rnd * 40.0);
-          float star = (1.0 - smoothstep(0.02, 0.24, length(starLocal))) * twinkle;
-          col += vec3(0.65, 0.80, 0.98) * star * 0.65;
+        if (rnd > 0.962 && vUv.y > 0.38 && moonDist > 0.10) {
+          float twinkle = 0.52 + 0.48 * sin(uTime * (1.2 + rnd * 2.2) + rnd * 40.0);
+          float star = (1.0 - smoothstep(0.02, 0.22, length(starLocal))) * twinkle;
+          col += vec3(0.75, 0.88, 1.0) * star * 0.72;
         }
 
         gl_FragColor = vec4(col, 1.0);
       }
     `,
+    fog: false,
   });
 }
 
@@ -866,6 +874,53 @@ function buildFireAndLogs(textures) {
   };
 }
 
+function buildSnowyPineTree(height, seed, mats) {
+  const rand = makeSeededRandom(seed);
+  const tree = new THREE.Group();
+
+  const trunkH = height * 0.22;
+  const trunkR = height * 0.045;
+  const trunk = new THREE.Mesh(
+    new THREE.CylinderGeometry(trunkR * 0.55, trunkR, trunkH, 6),
+    mats.barkMat,
+  );
+  trunk.position.y = trunkH * 0.5;
+  tree.add(trunk);
+
+  const tierCount = height > 2.4 ? 5 : 4;
+  const foliageStart = trunkH * 0.72;
+  const foliageSpan = height - foliageStart;
+
+  for (let i = 0; i < tierCount; i++) {
+    const t = i / (tierCount - 1);
+    const tierH = (foliageSpan / tierCount) * (1.58 - t * 0.28);
+    const tierR = height * (0.29 - t * 0.16) * (0.94 + rand() * 0.12);
+    const tierY = foliageStart + (i / tierCount) * (foliageSpan * 0.86) + tierH * 0.45;
+    const rotY = rand() * Math.PI * 2;
+
+    const bough = new THREE.Mesh(
+      new THREE.ConeGeometry(tierR, tierH, 7),
+      i % 2 === 0 ? mats.spruceMatA : mats.spruceMatB,
+    );
+    bough.position.y = tierY;
+    bough.rotation.y = rotY;
+    tree.add(bough);
+
+    // Thick bright snow cap nested on top of each evergreen bough tier
+    const capR = tierR * 0.88;
+    const capH = tierH * 0.62;
+    const snowCap = new THREE.Mesh(
+      new THREE.ConeGeometry(capR, capH, 7),
+      mats.snowCapMat,
+    );
+    snowCap.position.y = tierY + tierH * 0.24;
+    snowCap.rotation.y = rotY + 0.18;
+    tree.add(snowCap);
+  }
+
+  return tree;
+}
+
 function buildNookAndWindow(textures) {
   const nookGroup = new THREE.Group();
 
@@ -908,16 +963,17 @@ function buildNookAndWindow(textures) {
   rightWall.receiveShadow = true;
   nookGroup.add(rightWall);
 
-  // Left angled wall with recessed Frosted Arched Winter Window around (-2.35, 1.42, -0.95)
+  // Left angled wall with big tall floor-to-lintel Frosted French Window (z ≈ -0.55)
   const leftWallGroup = new THREE.Group();
   leftWallGroup.position.set(-2.88, 0, 1.55);
   leftWallGroup.rotation.y = wallAngle;
 
-  // Window local coordinates along wall: z = -0.95 corresponds to t = 2.50 / 4.05 = 0.6173
-  const winU = 0.6173 * wallLen; // ~2.561 -> world (-2.324, 1.42, -0.95)
-  const winRadius = 0.42;
-  const winSillY = 0.92;
-  const winSpringY = 1.54; // arch peaks at 1.54 + 0.42 = 1.96
+  const winU = 2.15;
+  const winHalfW = 0.84; // width = 1.68
+  const winBottomY = 0.14;
+  const winTopY = 2.38; // height = 2.24
+  const winHeight = winTopY - winBottomY;
+  const winCenterY = (winBottomY + winTopY) * 0.5; // 1.26
 
   const wallShape = new THREE.Shape();
   wallShape.moveTo(0, 0);
@@ -927,10 +983,10 @@ function buildNookAndWindow(textures) {
   wallShape.closePath();
 
   const windowHole = new THREE.Path();
-  windowHole.moveTo(winU - winRadius, winSillY);
-  windowHole.lineTo(winU - winRadius, winSpringY);
-  windowHole.absarc(winU, winSpringY, winRadius, Math.PI, 0, true);
-  windowHole.lineTo(winU + winRadius, winSillY);
+  windowHole.moveTo(winU - winHalfW, winBottomY);
+  windowHole.lineTo(winU - winHalfW, winTopY);
+  windowHole.lineTo(winU + winHalfW, winTopY);
+  windowHole.lineTo(winU + winHalfW, winBottomY);
   windowHole.closePath();
   wallShape.holes.push(windowHole);
 
@@ -938,7 +994,7 @@ function buildNookAndWindow(textures) {
     new THREE.ExtrudeGeometry(wallShape, {
       depth: 0.22,
       bevelEnabled: false,
-      curveSegments: 24,
+      curveSegments: 12,
     }),
     0.58,
     0.58,
@@ -948,11 +1004,11 @@ function buildNookAndWindow(textures) {
   leftWallMesh.receiveShadow = true;
   leftWallGroup.add(leftWallMesh);
 
-  // Window recess assembly centered at (winU, 0, 0)
+  // French window & outdoor winter forest assembly centered at (winU, 0, 0)
   const windowGroup = new THREE.Group();
   windowGroup.position.set(winU, 0, 0);
 
-  // Stone sill & arch frame
+  // Beveled stone surround (wide threshold sill, jamb posts, chunky lintel header)
   const trimStoneMat = new THREE.MeshStandardMaterial({
     map: textures.stoneColor,
     bumpMap: textures.stoneBump,
@@ -961,85 +1017,274 @@ function buildNookAndWindow(textures) {
     roughness: 0.85,
   });
 
-  const sillGeo = createFacetedStoneGeometry(winRadius * 2 + 0.18, 0.09, 0.28, 940, 0.06);
-  const sillMesh = new THREE.Mesh(sillGeo, trimStoneMat);
-  sillMesh.position.set(0, winSillY - 0.03, -0.08);
+  const sillMesh = new THREE.Mesh(
+    createFacetedStoneGeometry(winHalfW * 2 + 0.30, 0.11, 0.32, 940, 0.055),
+    trimStoneMat,
+  );
+  sillMesh.position.set(0, 0.095, -0.09);
   sillMesh.receiveShadow = true;
   sillMesh.castShadow = true;
   windowGroup.add(sillMesh);
 
-  // Arch trim stones around window top
-  const archStoneCount = 9;
-  for (let i = 0; i < archStoneCount; i++) {
-    const t = (i + 0.5) / archStoneCount;
-    const theta = Math.PI * (1 - t);
-    const ax = -Math.cos(theta) * (winRadius + 0.055);
-    const ay = winSpringY + Math.sin(theta) * (winRadius + 0.055);
-    const aGeo = createFacetedStoneGeometry(0.15, 0.12, 0.16, 960 + i, 0.07);
-    const aStone = new THREE.Mesh(aGeo, trimStoneMat);
-    aStone.position.set(ax, ay, -0.03);
-    aStone.rotation.z = Math.atan2(Math.cos(theta), Math.sin(theta));
-    aStone.receiveShadow = true;
-    windowGroup.add(aStone);
+  // Left & right stone jamb posts
+  const jambCourseCount = 4;
+  const jambCourseH = winHeight / jambCourseCount;
+  for (const side of [-1, 1]) {
+    for (let row = 0; row < jambCourseCount; row++) {
+      const jy = winBottomY + jambCourseH * (row + 0.5);
+      const jStone = new THREE.Mesh(
+        createFacetedStoneGeometry(0.16, jambCourseH - 0.015, 0.28, 950 + row * 7 + (side > 0 ? 20 : 0), 0.065),
+        trimStoneMat,
+      );
+      jStone.position.set(side * (winHalfW + 0.075), jy, -0.09);
+      jStone.castShadow = true;
+      jStone.receiveShadow = true;
+      windowGroup.add(jStone);
+    }
   }
 
-  // Wooden window mullions (+ cross muntins)
+  // Chunky stone lintel header across top (y ≈ 2.45)
+  const lintelCount = 3;
+  const lintelTotalW = winHalfW * 2 + 0.34;
+  const lintelW = lintelTotalW / lintelCount;
+  for (let i = 0; i < lintelCount; i++) {
+    const lx = -lintelTotalW * 0.5 + lintelW * (i + 0.5);
+    const lStone = new THREE.Mesh(
+      createFacetedStoneGeometry(lintelW - 0.016, 0.16, 0.30, 980 + i, 0.06),
+      trimStoneMat,
+    );
+    lStone.position.set(lx, winTopY + 0.07, -0.085);
+    lStone.castShadow = true;
+    lStone.receiveShadow = true;
+    windowGroup.add(lStone);
+  }
+
+  // Double French casement doors & 16-pane muntins (2 columns x 4 rows per door)
   const woodMat = new THREE.MeshStandardMaterial({
     color: 0x2c1f18,
-    roughness: 0.86,
+    roughness: 0.84,
   });
-  const vMullion = new THREE.Mesh(new THREE.BoxGeometry(0.034, 1.04, 0.035), woodMat);
-  vMullion.position.set(0, 1.44, -0.105);
-  windowGroup.add(vMullion);
 
-  const hMullion = new THREE.Mesh(new THREE.BoxGeometry(winRadius * 2, 0.032, 0.035), woodMat);
-  hMullion.position.set(0, 1.43, -0.105);
-  windowGroup.add(hMullion);
+  // Outer door frame rails & stiles
+  for (const side of [-1, 1]) {
+    const outerStile = new THREE.Mesh(
+      new THREE.BoxGeometry(0.044, winHeight, 0.046),
+      woodMat,
+    );
+    outerStile.position.set(side * (winHalfW - 0.022), winCenterY, -0.105);
+    windowGroup.add(outerStile);
 
-  // Cool twilight midnight-blue backdrop behind the panes
-  const twilightMat = createTwilightBackdropMaterial();
-  const twilightPlane = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 1.28), twilightMat);
-  twilightPlane.position.set(0, 1.44, -0.21);
-  windowGroup.add(twilightPlane);
-
-  // Frosted glass pane using textures.frostMask
-  const glassShape = new THREE.Shape();
-  glassShape.moveTo(-winRadius, winSillY);
-  glassShape.lineTo(-winRadius, winSpringY);
-  glassShape.absarc(0, winSpringY, winRadius, Math.PI, 0, true);
-  glassShape.lineTo(winRadius, winSillY);
-  glassShape.closePath();
-
-  const glassGeo = new THREE.ShapeGeometry(glassShape, 24);
-  // Normalize UVs across [0, 1] so frostMask feathers cleanly along all window edges
-  const gPos = glassGeo.attributes.position;
-  const gUv = glassGeo.attributes.uv;
-  const glassHeight = winSpringY + winRadius - winSillY;
-  for (let i = 0; i < gPos.count; i++) {
-    const u = (gPos.getX(i) + winRadius) / (winRadius * 2);
-    const v = (gPos.getY(i) - winSillY) / glassHeight;
-    gUv.setXY(i, u, v);
+    // Mid vertical mullion per door at x = ±0.42
+    const midMullion = new THREE.Mesh(
+      new THREE.BoxGeometry(0.028, winHeight - 0.04, 0.038),
+      woodMat,
+    );
+    midMullion.position.set(side * 0.42, winCenterY, -0.105);
+    windowGroup.add(midMullion);
   }
-  gUv.needsUpdate = true;
 
+  // Top & bottom horizontal rails
+  const topRail = new THREE.Mesh(new THREE.BoxGeometry(winHalfW * 2, 0.046, 0.046), woodMat);
+  topRail.position.set(0, winTopY - 0.023, -0.105);
+  windowGroup.add(topRail);
+
+  const botRail = new THREE.Mesh(new THREE.BoxGeometry(winHalfW * 2, 0.046, 0.046), woodMat);
+  botRail.position.set(0, winBottomY + 0.023, -0.105);
+  windowGroup.add(botRail);
+
+  // Thicker center vertical astragal meeting stile (x = 0)
+  const centerAstragal = new THREE.Mesh(
+    new THREE.BoxGeometry(0.064, winHeight, 0.054),
+    woodMat,
+  );
+  centerAstragal.position.set(0, winCenterY, -0.102);
+  windowGroup.add(centerAstragal);
+
+  // Three horizontal transoms dividing 0.14..2.38 into 4 equal rows (y = 0.70, 1.26, 1.82)
+  const rowH = winHeight / 4;
+  for (let r = 1; r <= 3; r++) {
+    const ty = winBottomY + r * rowH;
+    const transom = new THREE.Mesh(
+      new THREE.BoxGeometry(winHalfW * 2 - 0.04, 0.028, 0.038),
+      woodMat,
+    );
+    transom.position.set(0, ty, -0.105);
+    windowGroup.add(transom);
+  }
+
+  // Two subtle warm brass latch handles at mid-height (y ≈ 1.15)
+  const brassMat = new THREE.MeshStandardMaterial({
+    color: 0xc49c54,
+    metalness: 0.65,
+    roughness: 0.34,
+  });
+  for (const side of [-1, 1]) {
+    const latchBase = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.052, 0.012), brassMat);
+    latchBase.position.set(side * 0.022, 1.15, -0.072);
+    windowGroup.add(latchBase);
+
+    const latchLever = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.011, 0.014), brassMat);
+    latchLever.position.set(side * 0.036, 1.138, -0.064);
+    windowGroup.add(latchLever);
+  }
+
+  // Subtle piled snow ledges on exterior stone sill and lower transoms (fog: false)
+  const ledgeSnowMat = new THREE.MeshStandardMaterial({
+    color: 0xd5e6fa,
+    emissive: 0x4b6a96,
+    emissiveIntensity: 0.45,
+    roughness: 0.9,
+    fog: false,
+  });
+  const sillSnow = new THREE.Mesh(
+    createFacetedStoneGeometry(winHalfW * 2 + 0.12, 0.045, 0.12, 991, 0.14),
+    ledgeSnowMat,
+  );
+  sillSnow.position.set(0, 0.165, -0.195);
+  windowGroup.add(sillSnow);
+
+  for (const side of [-1, 1]) {
+    const barSnow = new THREE.Mesh(
+      createFacetedStoneGeometry(0.72, 0.022, 0.034, 995 + side, 0.14),
+      ledgeSnowMat,
+    );
+    barSnow.position.set(side * 0.42, winBottomY + rowH + 0.018, -0.135);
+    windowGroup.add(barSnow);
+  }
+
+  // Per-pane frosted glass: 1.68 x 2.24 with UVs scaled 4x4 so frostMask frames every one of the 16 panes
+  const glassGeo = scaleGeometryUVs(new THREE.PlaneGeometry(winHalfW * 2, winHeight), 4, 4);
   const frostGlassMat = new THREE.MeshStandardMaterial({
     map: textures.frostMask,
-    color: 0xa8c9f0,
-    emissive: 0x1d3559,
-    emissiveIntensity: 0.32,
+    color: 0xb8d6f5,
+    emissive: 0x223e66,
+    emissiveIntensity: 0.30,
     transparent: true,
-    opacity: 0.88,
-    roughness: 0.38,
-    metalness: 0.05,
+    opacity: 0.86,
+    roughness: 0.36,
+    metalness: 0.04,
     depthWrite: false,
+    fog: false,
   });
   const frostGlass = new THREE.Mesh(glassGeo, frostGlassMat);
-  frostGlass.position.set(0, 0, -0.125);
+  frostGlass.position.set(0, winCenterY, -0.125);
   windowGroup.add(frostGlass);
 
-  // Softly falling snowflakes behind the window glass
+  // --- Outdoor Moonlit Winter Scene (-localZ exterior space, ALL fog: false) ---
+  // Wide twilight sky backdrop (local z = -4.2, width 8.4, height 5.8)
+  const twilightMat = createTwilightBackdropMaterial();
+  const twilightPlane = new THREE.Mesh(new THREE.PlaneGeometry(8.4, 5.8), twilightMat);
+  twilightPlane.position.set(0.1, 2.35, -4.2);
+  windowGroup.add(twilightPlane);
+
+  // Dedicated outdoor cool moonlight illuminating the snowdrifts & pine trees
+  const outdoorMoonLight = new THREE.PointLight(0x8bb6f0, 3.0, 6.2, 1.15);
+  outdoorMoonLight.position.set(0.5, 2.8, -1.75);
+  outdoorMoonLight.castShadow = false;
+  windowGroup.add(outdoorMoonLight);
+
+  // Moonlit snowy ground & rolling snowdrifts (local z = -0.35..-4.15, y = 0.0..0.55)
+  const snowbankMat = new THREE.MeshStandardMaterial({
+    color: 0x9cbde3,
+    emissive: 0x263c5c,
+    emissiveIntensity: 0.78,
+    roughness: 0.88,
+    metalness: 0.02,
+    flatShading: true,
+    fog: false,
+  });
+  const snowbankBackMat = new THREE.MeshStandardMaterial({
+    color: 0x7ea2cf,
+    emissive: 0x1e324f,
+    emissiveIntensity: 0.72,
+    roughness: 0.9,
+    metalness: 0.02,
+    flatShading: true,
+    fog: false,
+  });
+
+  const groundPlane = new THREE.Mesh(new THREE.PlaneGeometry(7.8, 4.1), snowbankMat);
+  groundPlane.rotation.x = -Math.PI / 2 - 0.06;
+  groundPlane.position.set(0.1, 0.14, -2.25);
+  windowGroup.add(groundPlane);
+
+  const driftSpecs = [
+    { pos: [-1.15, 0.04, -1.05], scale: [1.55, 0.24, 0.95], mat: snowbankMat },
+    { pos: [1.25, 0.06, -1.35], scale: [1.7, 0.28, 1.05], mat: snowbankMat },
+    { pos: [0.05, 0.12, -2.75], scale: [2.9, 0.42, 1.35], mat: snowbankBackMat },
+  ];
+  for (const d of driftSpecs) {
+    const mound = new THREE.Mesh(new THREE.SphereGeometry(1, 14, 10), d.mat);
+    mound.position.set(...d.pos);
+    mound.scale.set(...d.scale);
+    windowGroup.add(mound);
+  }
+
+  // 9 Stylized 3D Snow-Laden Pine / Fir Trees across 3 parallax depths
+  const treeMats = {
+    barkMat: new THREE.MeshStandardMaterial({
+      color: 0x2a1d19,
+      roughness: 0.94,
+      fog: false,
+    }),
+    spruceMatA: new THREE.MeshStandardMaterial({
+      color: 0x19323d,
+      emissive: 0x0a1824,
+      emissiveIntensity: 0.36,
+      roughness: 0.88,
+      flatShading: true,
+      fog: false,
+    }),
+    spruceMatB: new THREE.MeshStandardMaterial({
+      color: 0x142733,
+      emissive: 0x08131d,
+      emissiveIntensity: 0.36,
+      roughness: 0.88,
+      flatShading: true,
+      fog: false,
+    }),
+    snowCapMat: new THREE.MeshStandardMaterial({
+      color: 0xcfe3fa,
+      emissive: 0x3f5f8a,
+      emissiveIntensity: 0.48,
+      roughness: 0.86,
+      flatShading: true,
+      fog: false,
+    }),
+  };
+
+  const treeSpecs = [
+    // Near depth (z ≈ -0.95)
+    { x: -1.25, y: 0.08, z: -0.95, h: 2.05, seed: 101 },
+    { x: 1.32, y: 0.08, z: -1.00, h: 2.25, seed: 102 },
+    // Mid depth (z ≈ -1.85) — visible right through the center & side panes
+    { x: -0.50, y: 0.12, z: -1.80, h: 2.55, seed: 201 },
+    { x: 0.56, y: 0.12, z: -1.92, h: 2.30, seed: 202 },
+    { x: -1.95, y: 0.12, z: -1.88, h: 2.85, seed: 203 },
+    { x: 2.02, y: 0.12, z: -1.85, h: 2.70, seed: 204 },
+    // Far depth (z ≈ -3.05) — tall hero silhouettes & horizon depth
+    { x: -0.05, y: 0.22, z: -3.05, h: 3.15, seed: 301 },
+    { x: -1.38, y: 0.22, z: -3.12, h: 3.35, seed: 302 },
+    { x: 1.42, y: 0.22, z: -2.98, h: 2.95, seed: 303 },
+  ];
+
+  const treeSways = [];
+  for (let i = 0; i < treeSpecs.length; i++) {
+    const spec = treeSpecs[i];
+    const tree = buildSnowyPineTree(spec.h, spec.seed, treeMats);
+    tree.position.set(spec.x, spec.y, spec.z);
+    windowGroup.add(tree);
+    treeSways.push({
+      pivot: tree,
+      phase: i * 1.15,
+      freq: 0.45 + (i % 3) * 0.12,
+      amp: 0.010 + (i % 2) * 0.005,
+    });
+  }
+
+  // Rich Multi-Depth Falling Snow (160 particles spanning z = -0.28..-2.9, x = -1.75..+1.75, y = 0.05..2.9)
   const snowRand = makeSeededRandom(5502);
-  const snowCount = 65;
+  const snowCount = 160;
   const snowPositions = new Float32Array(snowCount * 3);
   const snowSizes = new Float32Array(snowCount);
   const snowAlphas = new Float32Array(snowCount);
@@ -1047,19 +1292,22 @@ function buildNookAndWindow(textures) {
   const snowVel = [];
 
   for (let i = 0; i < snowCount; i++) {
-    snowPositions[i * 3] = (snowRand() - 0.5) * (winRadius * 1.9);
-    snowPositions[i * 3 + 1] = winSillY + snowRand() * glassHeight;
-    snowPositions[i * 3 + 2] = -0.145 - snowRand() * 0.04;
+    const zPos = -0.28 - snowRand() * 2.62; // -0.28..-2.90
+    const nearFactor = 1.0 - (-zPos - 0.28) / 2.62; // 1 = near glass, 0 = far pines
 
-    snowSizes[i] = 0.032 + snowRand() * 0.048;
-    snowAlphas[i] = 0.45 + snowRand() * 0.45;
-    snowColors[i * 3] = 0.85;
-    snowColors[i * 3 + 1] = 0.93;
+    snowPositions[i * 3] = (snowRand() - 0.5) * 3.5;
+    snowPositions[i * 3 + 1] = 0.05 + snowRand() * 2.85;
+    snowPositions[i * 3 + 2] = zPos;
+
+    snowSizes[i] = 0.024 + nearFactor * 0.036 + snowRand() * 0.022;
+    snowAlphas[i] = 0.36 + nearFactor * 0.34 + snowRand() * 0.24;
+    snowColors[i * 3] = 0.84 + nearFactor * 0.12;
+    snowColors[i * 3 + 1] = 0.92 + nearFactor * 0.06;
     snowColors[i * 3 + 2] = 1.0;
 
     snowVel.push({
-      speedY: 0.14 + snowRand() * 0.16,
-      driftFreq: 0.9 + snowRand() * 1.4,
+      speedY: 0.16 + nearFactor * 0.12 + snowRand() * 0.14,
+      driftFreq: 0.7 + snowRand() * 1.2,
       phase: snowRand() * Math.PI * 2,
     });
   }
@@ -1082,7 +1330,8 @@ function buildNookAndWindow(textures) {
     twilightMat,
     snowGeo,
     snowVel,
-    snowBounds: { halfW: winRadius * 0.95, minY: winSillY - 0.02, maxY: winSpringY + winRadius + 0.04 },
+    snowBounds: { halfW: 1.75, minY: 0.05, maxY: 2.9 },
+    treeSways,
   };
 }
 
@@ -1199,8 +1448,9 @@ export function createFireplace(textures) {
     buildFireAndLogs(textures);
   group.add(fireGroup);
 
-  // Enclosing nook walls & frosted winter window with falling snow
-  const { nookGroup, twilightMat, snowGeo, snowVel, snowBounds } = buildNookAndWindow(textures);
+  // Enclosing nook walls & tall frosted French window with 3D winter pines & falling snow
+  const { nookGroup, twilightMat, snowGeo, snowVel, snowBounds, treeSways } =
+    buildNookAndWindow(textures);
   group.add(nookGroup);
 
   // Rising embers & foreground dust motes
@@ -1228,16 +1478,16 @@ export function createFireplace(textures) {
   const hemiLight = new THREE.HemisphereLight(0x635068, 0x2c2019, 0.92);
   group.add(hemiLight);
 
-  // Subtle cool-blue fill bounce beside the winter window for left wall & Bulder rim glow
-  const windowFillLight = new THREE.PointLight(0x5a86c8, 0.85, 5.5, 1.6);
-  windowFillLight.position.set(-1.85, 1.35, -0.75);
+  // Subtle cool-blue fill bounce beside the French window for left wall & Bulder rim glow
+  const windowFillLight = new THREE.PointLight(0x6a96d8, 1.05, 6.0, 1.6);
+  windowFillLight.position.set(-1.80, 1.25, -0.55);
   windowFillLight.castShadow = false;
   group.add(windowFillLight);
 
   // Cool twilight blue window rim light spilling onto Bulder's left side & the hearth floor
-  const windowRimLight = new THREE.SpotLight(0x5a86c8, 2.1, 7.5, 0.72, 0.85, 1.2);
-  windowRimLight.position.set(-2.22, 1.42, -0.92);
-  windowRimLight.target.position.set(-0.48, 0.32, 0.06);
+  const windowRimLight = new THREE.SpotLight(0x5a86c8, 2.3, 8.0, 0.80, 0.85, 1.2);
+  windowRimLight.position.set(-2.30, 1.35, -0.55);
+  windowRimLight.target.position.set(-0.45, 0.30, 0.08);
   windowRimLight.castShadow = false;
   group.add(windowRimLight);
   group.add(windowRimLight.target);
@@ -1283,7 +1533,14 @@ export function createFireplace(textures) {
     // Twilight stars
     twilightMat.uniforms.uTime.value = elapsed;
 
-    // Snowflakes behind frosted window glass
+    // Gentle winter breeze sway on outdoor snow-laden pines
+    for (let i = 0; i < treeSways.length; i++) {
+      const tr = treeSways[i];
+      tr.pivot.rotation.z = Math.sin(elapsed * tr.freq + tr.phase) * tr.amp;
+      tr.pivot.rotation.x = Math.cos(elapsed * tr.freq * 0.7 + tr.phase) * (tr.amp * 0.5);
+    }
+
+    // Multi-depth falling snow outside the French window
     const snowPosAttr = snowGeo.attributes.position;
     const snowArr = snowPosAttr.array;
     const { halfW, minY, maxY } = snowBounds;
